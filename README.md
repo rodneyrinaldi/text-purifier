@@ -1,7 +1,7 @@
 # text-purifier 2.0
 
 Serviço local que extrai **todo** o texto de processos e documentos jurídicos em PDF e devolve Markdown
-limpo, com o **índice de saúde da leitura de cada página** e um **relatório de processamento** ao final.
+limpo, com o **índice de saúde da leitura de cada página** e um **relatório de processamento** em arquivo separado.
 
 ## Guia para usuário não técnico
 
@@ -33,7 +33,8 @@ Faixas: **ALTA** ≥ 90% · **MÉDIA** ≥ 70% · **BAIXA** ≥ 50% · **CRÍTIC
 A saúde combina: confiança do motor de leitura (40%), qualidade linguística (25%), cobertura da tinta (20%) e
 concordância entre leituras independentes (15%). Transcrições por IA são limitadas a 85% e sempre sinalizadas.
 
-Ao final do documento, a seção **INFORMAÇÕES SOBRE O PROCESSAMENTO** traz:
+São gerados dois arquivos: `nomede00001a00013.md`, só com o texto, e `nomede00001a00013-status.md`, com as
+**INFORMAÇÕES SOBRE O PROCESSAMENTO**:
 
 - **Resumo**: saúde média/mínima, distribuição, páginas por método (texto, OCR, IA, em branco).
 - **Quem e quando**: operador informado, usuário/máquina, IP de origem, início, término, duração, ID.
@@ -44,7 +45,21 @@ Ao final do documento, a seção **INFORMAÇÕES SOBRE O PROCESSAMENTO** traz:
 - **Leituras comprometidas**: cada página abaixo do limite, com o motivo (manuscrito, baixa confiança, etc.).
 - **Uso da IA por página**, **divergências** (ex.: saltos na numeração de folhas = possíveis folhas ausentes,
   anexos embutidos não processados) e **erros técnicos**.
-- **Detalhamento por página** (tabela) e **SHA-256 do conteúdo extraído**.
+- **Detalhamento por página** (tabela) e **SHA-256 do arquivo de texto**.
+
+## Um processamento por vez
+
+Iniciar um processamento cancela o que estiver em andamento no mesmo servidor, **inclusive o de outra pessoa**:
+os processos de OCR são encerrados e a conexão com a IA é fechada, o que faz o Ollama abandonar a geração. O
+modelo continua carregado, para o novo processamento não esperar a recarga. A linha de comando roda à parte: não
+cancela nem é cancelada pelo servidor.
+
+## Comparar com o original
+
+Cada quadrado do mapa de páginas abre a página original ao lado do texto reconhecido, também durante o
+processamento (texto provisório). Setas mudam de página e Esc fecha. Para isso o PDF fica em uma pasta temporária
+até o próximo processamento, o encerramento do servidor ou, no máximo, 6 horas. A imagem original mostra os dados
+pessoais mesmo com a anonimização ativada.
 
 ## Requisitos
 
@@ -110,13 +125,16 @@ python -m purifier.cli pasta\*.pdf -o resultados\ --anon
 | GET | `/status` | Diagnóstico (Tesseract, IA, bibliotecas) |
 | POST | `/jobs` | Inicia processamento assíncrono → `{"job_id"}` |
 | GET | `/jobs/{id}` | Progresso (etapas, páginas lidas, IA em tempo real, tempo restante e término previsto) e resumo de saúde |
-| GET | `/jobs/{id}/result` | Markdown final |
-| POST | `/process` | Processamento síncrono (compatível com a versão anterior) |
+| GET | `/jobs/{id}/result` | Texto final (Markdown) |
+| GET | `/jobs/{id}/report` | Relatório de status (Markdown) |
+| GET | `/jobs/{id}/pages/{n}` | Texto reconhecido e dados da leitura da página |
+| GET | `/jobs/{id}/pages/{n}/image` | Página original em JPEG (`side` = maior lado em pixels) |
+| POST | `/process` | Processamento síncrono; devolve só o texto (relatório em `/jobs/{X-Job-Id}/report`) |
 
 Campos `multipart/form-data` de `/jobs` e `/process`: `file` (obrigatório), `anon`, `llm` (revisão de OCR por IA),
 `llm_vision` (transcrição por IA de visão), `remove_repeated`, `page_start`, `page_end`, `password`, `operador`.
 
-O nome do arquivo gerado segue o padrão `nome-do-arquivode00001a00013.md`.
+O nome do arquivo gerado segue o padrão `nome-do-arquivode00001a00013.md`; o relatório acrescenta `-status` ao nome.
 
 ## Estrutura
 
@@ -129,5 +147,8 @@ purifier/llm.py         Ollama: descoberta de modelos, visão, correção
 purifier/postprocess.py cabeçalhos/rodapés repetidos, numeração de folhas
 purifier/report.py      Markdown e relatório de processamento
 purifier/pipeline.py    orquestração
+purifier/cancel.py      cancelamento de um processamento em andamento
+purifier/workers.py     pools de processos encerráveis (OCR e renderização)
+purifier/preview.py     comparação da página original com o texto reconhecido
 purifier/cli.py         linha de comando
 ```

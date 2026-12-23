@@ -1,15 +1,16 @@
 """Cliente da IA local (Ollama): descoberta de modelos, transcrição por visão e correção de OCR."""
 
+import asyncio
 import base64
 import json
 import logging
 import re
-import time
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
 from . import config
+from .cancel import CancelToken
 from .quality import agreement, repetition_ratio, text_metrics
 
 logger = logging.getLogger("text_purifier.llm")
@@ -60,7 +61,7 @@ def _size_b(name: str, details: Dict[str, Any]) -> Optional[float]:
     return None
 
 
-def discover(timeout: float = 8.0) -> Dict[str, Any]:
+def discover(timeout: float = 8.0, token: Optional[CancelToken] = None) -> Dict[str, Any]:
     """Consulta o servidor Ollama e escolhe os modelos de texto e de visão."""
     status: Dict[str, Any] = {"url": base_url(), "available": False, "models": [], "text_model": None,
                               "vision_model": None, "version": None, "error": None, "notes": []}
@@ -77,6 +78,8 @@ def discover(timeout: float = 8.0) -> Dict[str, Any]:
             tags.raise_for_status()
             models = []
             for m in tags.json().get("models", []):
+                if token:
+                    token.check()
                 name = m.get("name") or m.get("model")
                 details = m.get("details") or {}
                 caps: List[str] = []
@@ -141,11 +144,12 @@ class LlmError(Exception):
 
 def _generate(model: str, prompt: str, images: Optional[List[bytes]] = None, num_predict: int = 4096,
               num_ctx: Optional[int] = None, timeout: Optional[int] = None,
-              on_tokens: Optional[Callable[[int], None]] = None) -> str:
+              on_tokens: Optional[Callable[[int], None]] = None, token: Optional[CancelToken] = None) -> str:
     """Chamada ao Ollama em streaming: permite acompanhar a geração (tokens) em tempo real.
 
     `timeout` é o limite total da chamada (o servidor pode passar minutos analisando a imagem
-    antes do primeiro token)."""
+    antes do primeiro token). Cancelar o `token` fecha a conexão na hora, em qualquer fase, e o
+    Ollama abandona a geração."""
     payload: Dict[str, Any] = {
         "model": model, "prompt": prompt, "stream": True, "keep_alive": "15m",
         "options": {"temperature": 0, "top_p": 0.9, "num_ctx": num_ctx or config.LLM_NUM_CTX,
@@ -156,13 +160,37 @@ def _generate(model: str, prompt: str, images: Optional[List[bytes]] = None, num
     if images:
         payload["images"] = [base64.b64encode(img).decode("ascii") for img in images]
     limit = timeout or config.LLM_TIMEOUT
-    deadline = time.monotonic() + limit
+    if token:
+        token.check()
+    try:
+        return asyncio.run(_stream(payload, limit, on_tokens, token))
+    except asyncio.CancelledError:
+        if token:
+            token.check()
+        raise
+    except asyncio.TimeoutError:
+        raise httpx.ReadTimeout(f"tempo limite de {limit}s excedido") from None
+
+
+async def _stream(payload: Dict[str, Any], limit: float, on_tokens: Optional[Callable[[int], None]],
+                  token: Optional[CancelToken]) -> str:
+    loop = asyncio.get_running_loop()
+    task = asyncio.ensure_future(_read_stream(payload, limit, on_tokens))
+    remove = token.on_cancel(lambda: loop.call_soon_threadsafe(task.cancel)) if token else None
+    try:
+        return await asyncio.wait_for(task, limit)
+    finally:
+        if remove:
+            remove()
+
+
+async def _read_stream(payload: Dict[str, Any], limit: float, on_tokens: Optional[Callable[[int], None]]) -> str:
     parts: List[str] = []
     tokens = 0
-    with httpx.Client(timeout=httpx.Timeout(limit, connect=10.0)) as client:
-        with client.stream("POST", f"{base_url()}/api/generate", json=payload) as response:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=10.0)) as client:
+        async with client.stream("POST", f"{base_url()}/api/generate", json=payload) as response:
             if response.status_code >= 400:
-                body = response.read().decode("utf-8", "replace")
+                body = (await response.aread()).decode("utf-8", "replace")
                 try:
                     msg = json.loads(body).get("error") or body
                 except Exception:
@@ -170,9 +198,7 @@ def _generate(model: str, prompt: str, images: Optional[List[bytes]] = None, num
                 raise LlmError(str(msg)[:300])
             if on_tokens:
                 on_tokens(0)
-            for line in response.iter_lines():
-                if time.monotonic() > deadline:
-                    raise httpx.ReadTimeout(f"tempo limite de {limit}s excedido")
+            async for line in response.aiter_lines():
                 if not line.strip():
                     continue
                 try:
@@ -209,7 +235,8 @@ def number_tokens(text: str) -> List[str]:
 def transcribe_page(model: str, render: Callable[[int], bytes], ocr_text: str, ocr_conf: Optional[float],
                     ocr_numbers: Optional[List[str]] = None,
                     on_tokens: Optional[Callable[[int], None]] = None,
-                    on_retry: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+                    on_retry: Optional[Callable[[str], None]] = None,
+                    token: Optional[CancelToken] = None) -> Dict[str, Any]:
     """Transcrição da página por modelo de visão, com verificações contra alucinação.
 
     `render(max_side)` devolve o JPEG da página; em falta de memória na GPU a imagem e o
@@ -226,7 +253,7 @@ def transcribe_page(model: str, render: Callable[[int], bytes], ocr_text: str, o
         try:
             text = _strip_fences(_generate(model, VISION_PROMPT, [render(max_side)], num_predict=3000,
                                            num_ctx=ctx, timeout=config.LLM_VISION_TIMEOUT,
-                                           on_tokens=on_tokens))
+                                           on_tokens=on_tokens, token=token))
             out["attempts"].append(f"{max_side}px/ctx {ctx}: ok")
             break
         except LlmError as exc:
@@ -280,14 +307,15 @@ def _numbers(text: str) -> List[str]:
     return sorted(re.findall(r"\d+", text))
 
 
-def correct_text(model: str, text: str, on_tokens: Optional[Callable[[int], None]] = None) -> Dict[str, Any]:
+def correct_text(model: str, text: str, on_tokens: Optional[Callable[[int], None]] = None,
+                 token: Optional[CancelToken] = None) -> Dict[str, Any]:
     """Correção de erros de OCR com salvaguardas (tamanho, números e marcadores preservados)."""
     out: Dict[str, Any] = {"text": text, "applied": False, "reason": ""}
     if not text.strip():
         return out
     try:
         fixed = _strip_fences(_generate(model, CORRECTION_PROMPT + text, num_predict=max(1024, len(text)),
-                                        on_tokens=on_tokens))
+                                        on_tokens=on_tokens, token=token))
     except Exception as exc:
         out["reason"] = f"falha na chamada: {type(exc).__name__}"
         return out

@@ -86,7 +86,34 @@
     .summary { margin-top: 18px; display: none; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
     .summary h2 { margin: 0 0 8px; font-size: 1.05rem; }
     .pages { display: flex; flex-wrap: wrap; gap: 3px; margin: 10px 0; }
-    .pages span { width: 14px; height: 22px; border-radius: 3px; display: inline-block; }
+    .pages button { width: 14px; height: 22px; border-radius: 3px; padding: 0; }
+    .pages button:disabled { opacity: 1; cursor: default; }
+    .pages button:not(:disabled):hover { outline: 2px solid var(--accent); }
+    .pages button:focus-visible { outline: 3px solid var(--text); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .viewer { width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 0; border: 0; border-radius: 12px; color: var(--text); }
+    .viewer::backdrop { background: rgba(10, 30, 50, .6); }
+    .viewer-body { height: 100%; display: grid; grid-template-rows: auto auto 1fr; }
+    .viewer-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    .viewer-bar strong { margin-right: auto; }
+    .viewer-bar button { padding: 6px 12px; }
+    .viewer-bar button:disabled { cursor: default; }
+    .viewer-info { padding: 8px 14px; font-size: 0.85rem; color: var(--muted); border-bottom: 1px solid var(--line); max-height: 16vh; overflow: auto; }
+    .viewer-cols { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+    .pane { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+    .pane + .pane { border-left: 1px solid var(--line); }
+    .pane-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 14px; font-size: 0.85rem; background: #f7fbfe; }
+    .pane-head b { margin-right: auto; }
+    .pane-head button { padding: 3px 10px; font-size: 0.82rem; }
+    .pane-head button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+    .pane-scroll { overflow: auto; background: #e9eff4; }
+    .pane-scroll img { display: block; width: 100%; }
+    .pane-scroll .msg { padding: 14px; }
+    .viewer pre { margin: 0; border: 0; border-radius: 0; max-height: none; background: #fff; }
+    @media (max-width: 760px) {
+      .viewer-cols { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+      .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+    }
     .error { color: var(--crit); }
     pre {
       margin-top: 18px; background: #f9fcff; border: 1px solid var(--line); border-radius: 12px; padding: 14px;
@@ -97,7 +124,7 @@
 <body>
   <main class="card">
     <h1>text Purify</h1>
-    <p>Envie um PDF de processo ou documento jurídico e receba o texto integral em Markdown, com a saúde da leitura de cada página e um relatório de processamento.</p>
+    <p>Envie um PDF de processo ou documento jurídico e receba o texto integral em Markdown, com a saúde da leitura de cada página e um relatório de processamento em arquivo separado.</p>
 
     <div class="status" id="status"><span class="pill">verificando serviços…</span></div>
 
@@ -122,7 +149,7 @@
         <label>Senha do PDF <input type="password" name="password" autocomplete="off" placeholder="se houver" /></label>
         <label>Operador <input type="text" name="operador" maxlength="120" placeholder="seu nome (relatório)" /></label>
       </div>
-      <p class="hint">Deixe as páginas em branco para ler o documento inteiro.</p>
+      <p class="hint">Deixe as páginas em branco para ler o documento inteiro. Iniciar um processamento cancela o que estiver em andamento no servidor.</p>
 
       <button type="submit" id="submit">Processar</button>
     </form>
@@ -146,6 +173,7 @@
           <span><i style="background:var(--low)"></i>50–69% baixa</span>
           <span><i style="background:var(--crit)"></i>&lt;50% crítica</span>
           <span><i style="background:#e3ebf2"></i>a ler</span>
+          <span>Clique em uma página para comparar com o original.</span>
         </div>
       </div>
     </div>
@@ -155,10 +183,40 @@
     <pre id="out">A saída em Markdown aparecerá aqui.</pre>
   </main>
 
+  <dialog class="viewer" id="viewer" aria-labelledby="v-title">
+    <div class="viewer-body">
+      <div class="viewer-bar">
+        <strong id="v-title"></strong>
+        <button type="button" class="secondary" id="v-prev" title="Seta para a esquerda">← Anterior</button>
+        <button type="button" class="secondary" id="v-next" title="Seta para a direita">Próxima →</button>
+        <button type="button" class="secondary" id="v-bad">Próxima comprometida</button>
+        <button type="button" id="v-close" title="Esc">Fechar</button>
+      </div>
+      <div class="viewer-info" id="v-info"></div>
+      <div class="viewer-cols">
+        <section class="pane">
+          <div class="pane-head">
+            <b>Original</b>
+            <button type="button" class="secondary" id="v-out" aria-label="Diminuir zoom">−</button>
+            <span id="v-zoom">100%</span>
+            <button type="button" class="secondary" id="v-in" aria-label="Aumentar zoom">+</button>
+          </div>
+          <div class="pane-scroll" id="v-imgbox" tabindex="0"><img id="v-img" alt="" /><div class="msg" id="v-imgmsg"></div></div>
+        </section>
+        <section class="pane">
+          <div class="pane-head"><b>Reconhecido</b><span id="v-tabs"></span></div>
+          <div class="pane-scroll" id="v-textbox" tabindex="0" style="background:#fff"><pre id="v-text"></pre></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
   <script>
     const $ = (id) => document.getElementById(id);
     const form = $("form"), out = $("out");
     let lastResult = null;
+    // documento exibido nos quadrados: páginas já lidas e as que pedem conferência
+    const doc = { jobId: null, health: new Map(), review: new Set() };
 
     function healthColor(h) {
       if (h >= 90) return "var(--ok)";
@@ -173,6 +231,155 @@
       s.textContent = text;
       return s;
     }
+
+    function pageSquare(n, health) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.page = n;
+      b.disabled = health === undefined;
+      b.style.background = health === undefined ? "#e3ebf2" : healthColor(health);
+      b.title = health === undefined ? `Página ${n}: a ler` : `Página ${n}: ${health}% — clique para comparar`;
+      b.setAttribute("aria-label", b.title);
+      return b;
+    }
+
+    // ---- comparação lado a lado ----
+    const view = { page: null, zoom: 100, tab: "text", data: null, seq: 0, timer: null };
+
+    const pagesRead = () => [...doc.health.keys()].sort((a, b) => a - b);
+    const needsReview = (n) => doc.review.has(n) || doc.health.get(n) < 70;
+    const nextPage = (step) => {
+      const list = pagesRead();
+      return step > 0 ? list.find((n) => n > view.page) : list.reverse().find((n) => n < view.page);
+    };
+    const nextReview = () => {
+      const list = pagesRead().filter((n) => needsReview(n) && n !== view.page);
+      return list.find((n) => n > view.page) ?? list[0];
+    };
+
+    function setZoom(z) {
+      view.zoom = Math.min(400, Math.max(50, z));
+      $("v-zoom").textContent = view.zoom + "%";
+      $("v-img").style.width = view.zoom + "%";
+    }
+
+    function renderNav() {
+      if (!view.page) return;
+      $("v-prev").disabled = nextPage(-1) === undefined;
+      $("v-next").disabled = nextPage(1) === undefined;
+      $("v-bad").disabled = nextReview() === undefined;
+    }
+
+    function renderText() {
+      const d = view.data;
+      const tabs = [["text", d.final ? "Texto final" : "Texto provisório"]];
+      if (d.read_text !== d.text) tabs.push(["read_text", d.ai ? "Antes da IA" : "Antes da limpeza"]);
+      if (d.ocr_text && d.ocr_text !== d.text && d.ocr_text !== d.read_text) tabs.push(["ocr_text", "OCR bruto"]);
+      if (!tabs.some(([key]) => key === view.tab)) view.tab = "text";
+      const box = $("v-tabs");
+      box.innerHTML = "";
+      for (const [key, label] of tabs) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "secondary"; b.textContent = label;
+        b.setAttribute("aria-pressed", String(key === view.tab));
+        b.onclick = () => { view.tab = key; renderText(); };
+        box.append(b, " ");
+      }
+      $("v-text").textContent = d[view.tab]
+        || (d.blank ? "[Página em branco]" : "[Nenhum texto reconhecido nesta página]");
+    }
+
+    async function loadPageData(n, seq) {
+      try {
+        const r = await fetch(`/jobs/${doc.jobId}/pages/${n}`);
+        const d = await r.json();
+        if (seq !== view.seq) return;
+        if (!r.ok) throw new Error(d.detail || "Falha ao carregar a página.");
+        view.data = d;
+        const bits = [`Leitura ${d.health}% (${d.level})`, d.method];
+        if (d.autos) bits.push(`fls. ${Number(d.autos)}`);
+        if (d.ocr_conf !== null) bits.push(`confiança do OCR ${Math.round(d.ocr_conf)}%`);
+        if (!d.final) bits.push("provisório: o processamento ainda não terminou");
+        $("v-info").textContent = bits.join(" · ") + (d.flags.length ? ` — ${d.flags.join("; ")}` : "");
+        renderText();
+      } catch (e) {
+        if (seq !== view.seq) return;
+        view.data = null;
+        $("v-info").textContent = e.message;
+        $("v-text").textContent = "";
+        $("v-tabs").innerHTML = "";
+      }
+    }
+
+    async function loadPageImage(n, seq) {
+      try {
+        const r = await fetch(`/jobs/${doc.jobId}/pages/${n}/image?side=2200`);
+        if (!r.ok) throw new Error((await r.json()).detail || "Falha ao carregar a imagem.");
+        const blob = await r.blob();
+        if (seq !== view.seq) return;
+        const img = $("v-img");
+        if (img.src) URL.revokeObjectURL(img.src);
+        img.src = URL.createObjectURL(blob);
+        img.alt = `Página ${n} original`;
+        img.style.display = "block";
+        $("v-imgmsg").textContent = "";
+      } catch (e) {
+        if (seq === view.seq) $("v-imgmsg").textContent = e.message;
+      }
+    }
+
+    function openPage(n) {
+      if (n === undefined) return;
+      const seq = ++view.seq;
+      view.page = n; view.data = null;
+      $("v-title").textContent = `Página ${n}`;
+      $("v-info").textContent = "Carregando…";
+      $("v-text").textContent = "";
+      $("v-tabs").innerHTML = "";
+      $("v-img").style.display = "none";
+      $("v-imgmsg").textContent = "Carregando a página original…";
+      $("v-imgbox").scrollTo(0, 0); $("v-textbox").scrollTo(0, 0);
+      renderNav();
+      if (!$("viewer").open) { setZoom(100); $("viewer").showModal(); }
+      loadPageData(n, seq);
+      // espera curta: folhear rápido não enfileira imagens no servidor
+      clearTimeout(view.timer);
+      view.timer = setTimeout(() => loadPageImage(n, seq), 150);
+    }
+
+    // chamado a cada atualização: libera a navegação e troca o texto provisório pelo mais recente
+    function refreshViewer(changed) {
+      if (!$("viewer").open) return;
+      renderNav();
+      if (changed && view.data && !view.data.final) loadPageData(view.page, view.seq);
+    }
+
+    for (const id of ["live-pages", "summary"]) {
+      $(id).addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-page]");
+        if (b && !b.disabled) openPage(Number(b.dataset.page));
+      });
+    }
+    $("v-prev").onclick = () => openPage(nextPage(-1));
+    $("v-next").onclick = () => openPage(nextPage(1));
+    $("v-bad").onclick = () => openPage(nextReview());
+    $("v-close").onclick = () => $("viewer").close();
+    $("v-in").onclick = () => setZoom(view.zoom + 25);
+    $("v-out").onclick = () => setZoom(view.zoom - 25);
+    $("viewer").addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      // com zoom, as setas dentro da imagem continuam servindo para rolar
+      if (!step || (e.target === $("v-imgbox") && view.zoom > 100)) return;
+      e.preventDefault();
+      openPage(nextPage(step));
+    });
+    $("viewer").addEventListener("close", () => {
+      view.seq++; view.page = null; view.data = null;
+      clearTimeout(view.timer);
+      const img = $("v-img");
+      if (img.src) { URL.revokeObjectURL(img.src); img.removeAttribute("src"); }
+    });
 
     async function loadStatus() {
       const box = $("status");
@@ -222,7 +429,7 @@
       const p = st.progress || {};
       const running = p.state === "running";
       $("phase").textContent = p.state === "queued"
-        ? `Na fila há ${fmtDur(p.queued_for)} — aguardando outro processamento terminar`
+        ? `Encerrando o processamento anterior… (${fmtDur(p.queued_for)})`
         : (p.detail || st.phase || "Processando…");
 
       // barra: proporção do tempo já gasto sobre o total previsto (nunca retrocede)
@@ -295,17 +502,16 @@
         if (key !== lastPagesKey) {
           lastPagesKey = key;
           const box = $("live-pages");
+          const focused = box.contains(document.activeElement) ? document.activeElement.dataset.page : null;
+          const byPage = doc.health = new Map((p.health || []).map((h) => [h.page, h.health]));
           box.innerHTML = "";
-          const byPage = new Map((p.health || []).map((h) => [h.page, h.health]));
           const start = p.page_first || 1;
           for (let i = 0; i < p.pages_total; i++) {
             const n = start + i;
-            const span = document.createElement("span");
-            const h = byPage.get(n);
-            span.style.background = h === undefined ? "#e3ebf2" : healthColor(h);
-            span.title = h === undefined ? `Página ${n}: a ler` : `Página ${n}: ${h}%`;
-            box.appendChild(span);
+            box.appendChild(pageSquare(n, byPage.get(n)));
           }
+          if (focused) box.querySelector(`[data-page="${focused}"]`)?.focus();
+          refreshViewer(true);
         }
       }
     }
@@ -328,23 +534,25 @@
       box.appendChild(h);
       const pages = document.createElement("div");
       pages.className = "pages";
-      for (const p of s.health_by_page) {
-        const span = document.createElement("span");
-        span.style.background = healthColor(p.health);
-        span.title = `Página ${p.page}: ${p.health}%`;
-        pages.appendChild(span);
-      }
+      for (const p of s.health_by_page) pages.appendChild(pageSquare(p.page, p.health));
+      doc.health = new Map(s.health_by_page.map((p) => [p.page, p.health]));
+      doc.review = new Set(s.compromised);
+      refreshViewer(true);
       box.appendChild(pages);
       const info = document.createElement("div");
       info.textContent = s.compromised.length
         ? `Páginas a conferir no original (leitura comprometida ou transcrita por IA): ${s.compromised.join(", ")}`
         : "Nenhuma página exige conferência.";
       box.appendChild(info);
-      const btn = document.createElement("button");
-      btn.className = "secondary"; btn.type = "button"; btn.style.marginTop = "10px";
-      btn.textContent = "Baixar novamente";
-      btn.onclick = () => lastResult && download(lastResult.text, lastResult.name);
-      box.appendChild(btn);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      for (const [label, file] of [["Baixar texto", lastResult.text], ["Baixar relatório de status", lastResult.report]]) {
+        const btn = document.createElement("button");
+        btn.className = "secondary"; btn.type = "button"; btn.textContent = label;
+        btn.onclick = () => download(file.content, file.name);
+        actions.appendChild(btn);
+      }
+      box.appendChild(actions);
     }
 
     form.addEventListener("submit", async (event) => {
@@ -373,6 +581,7 @@
       for (const id of ["m-elapsed", "m-finish", "m-pages"]) $(id).textContent = "—";
       $("m-eta").textContent = "calculando…";
       maxPct = 0; lastPagesKey = "";
+      doc.jobId = null; doc.health = new Map(); doc.review = new Set();
       $("phase").textContent = "Enviando arquivo…";
       out.textContent = "Processando…";
 
@@ -380,7 +589,7 @@
         const r = await fetch("/jobs", { method: "POST", body: data });
         const j = await r.json();
         if (!r.ok) throw new Error(j.detail || "Falha ao enviar o arquivo.");
-        const jobId = j.job_id;
+        const jobId = doc.jobId = j.job_id;
 
         let st, failures = 0;
         while (true) {
@@ -397,23 +606,34 @@
             continue;
           }
           renderProgress(st);
-          if (st.status === "done" || st.status === "error") break;
+          if (["done", "error", "cancelled"].includes(st.status)) break;
         }
-        if (st.status === "error") throw new Error(st.error);
+        if (st.status !== "done") {
+          const err = new Error(st.error);
+          err.cancelled = st.status === "cancelled";
+          throw err;
+        }
 
-        const res = await fetch(`/jobs/${jobId}/result`);
-        const text = await res.text();
+        const load = async (kind) => {
+          const res = await fetch(`/jobs/${jobId}/${kind}`);
+          if (!res.ok) throw new Error((await res.json()).detail || "Falha ao baixar o resultado.");
+          return res.text();
+        };
+        const [text, report] = await Promise.all([load("result"), load("report")]);
         out.textContent = text;
-        lastResult = { text, name: st.output_name || "saida.md" };
-        download(text, lastResult.name);
+        lastResult = { text: { content: text, name: st.output_name }, report: { content: report, name: st.report_name } };
+        download(text, st.output_name);
+        download(report, st.report_name);
         showSummary(st.summary);
       } catch (e) {
         out.innerHTML = "";
         const span = document.createElement("span");
         span.className = "error";
-        span.textContent = "Erro: " + e.message;
+        span.textContent = e.cancelled ? e.message : "Erro: " + e.message;
         out.appendChild(span);
-        $("phase").textContent = "Falhou.";
+        $("phase").textContent = e.cancelled ? "Cancelado." : "Falhou.";
+        // o PDF do job que não terminou já foi apagado: não há o que comparar
+        for (const b of document.querySelectorAll("#live-pages button")) b.disabled = true;
         $("m-eta").textContent = "—";
         $("ai-live").style.display = "none";
         document.title = "✕ text Purify";

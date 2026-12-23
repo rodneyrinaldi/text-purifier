@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config
+from .cancel import CancelToken
 
 STAGES = [
     ("prepare", "Abrir e validar o PDF"),
@@ -52,12 +53,13 @@ class Tracker:
                  on_change: Optional[Callable[["Tracker"], None]] = None) -> None:
         options = options or {}
         self._lock = threading.RLock()
+        self.token = CancelToken()
         self.on_change = on_change
         self.created = time.time()
         self.started: Optional[float] = None
         self.finished: Optional[float] = None
-        self.state = "queued"           # queued | running | done | error
-        self.detail = "Aguardando a vez (outro processamento em andamento)"
+        self.state = "queued"           # queued | running | done | error | cancelled
+        self.detail = "Encerrando o processamento anterior"
         self.enabled = {"prepare", "read", "build"}
         if options.get("use_vision") or options.get("use_llm"):
             self.enabled.add("ai_connect")
@@ -195,8 +197,9 @@ class Tracker:
             u = self.unit
             if u and u["key"] == key:
                 secs = time.time() - u["start"]
-                self.unit_times[key].append(secs)
-                _learn(key, secs)
+                if not self.token.cancelled:  # tempo truncado distorceria a estimativa
+                    self.unit_times[key].append(secs)
+                    _learn(key, secs)
             self.unit = None
             self.done[key] += 1
         self._changed()
@@ -211,9 +214,9 @@ class Tracker:
             self.detail = "Concluído"
         self._changed()
 
-    def fail(self, message: str) -> None:
+    def fail(self, message: str, state: str = "error") -> None:
         with self._lock:
-            self.state, self.finished, self.unit = "error", time.time(), None
+            self.state, self.finished, self.unit = state, time.time(), None
             self.detail = message
             for k, st in self.status.items():
                 if st == "running":

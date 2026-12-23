@@ -45,25 +45,28 @@ def main() -> int:
     try:
         for pdf in args.pdf:
             path = Path(pdf)
+            single = bool(args.saida) and len(args.pdf) == 1 and args.saida.lower().endswith(".md")
+            job_options = {**options, "output_name": Path(args.saida).name} if single else options
             try:
-                tracker, stop = Tracker(options), threading.Event()
+                tracker, stop = Tracker(job_options), threading.Event()
                 threading.Thread(target=ticker, args=(tracker, stop), daemon=True).start()
                 try:
-                    markdown, name, summary = run(str(path), path.name, options, tracker)
+                    result = run(str(path), path.name, job_options, tracker)
                 finally:
                     stop.set()
             except InputError as exc:
                 sys.stderr.write(f"\n{path.name}: {exc}\n")
                 status = 2
                 continue
-            if args.saida and len(args.pdf) == 1 and args.saida.lower().endswith(".md"):
-                out = Path(args.saida)
-            else:
-                out = (Path(args.saida) if args.saida else path.parent) / name
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(markdown, encoding="utf-8")
+            folder = Path(args.saida).parent if single else (Path(args.saida) if args.saida else path.parent)
+            out, report = folder / result.output_name, folder / result.report_name
+            folder.mkdir(parents=True, exist_ok=True)
+            # newline fixo: o SHA-256 do relatório corresponde aos bytes exatos do arquivo de texto
+            out.write_text(result.markdown, encoding="utf-8", newline="\n")
+            report.write_text(result.report, encoding="utf-8", newline="\n")
+            summary = result.summary
             sys.stderr.write(f"\n{path.name}: {summary['pages']} pág., saúde média {summary['avg_health']}%, "
-                             f"comprometidas: {len(summary['compromised'])} -> {out}\n")
+                             f"comprometidas: {len(summary['compromised'])} -> {out} (relatório: {report.name})\n")
     finally:
         shutdown_executor()
     return status

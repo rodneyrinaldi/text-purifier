@@ -1,4 +1,4 @@
-"""Montagem do Markdown final: blocos por página e seção de informações sobre o processamento."""
+"""Montagem dos arquivos de saída: texto por página e relatório de status do processamento."""
 
 import re
 from pathlib import Path
@@ -12,6 +12,12 @@ def build_output_filename(original_name: str, page_start: int, page_end: int) ->
     stem = Path(original_name or "arquivo").stem
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._") or "arquivo"
     return f"{safe_stem}de{page_start:05d}a{page_end:05d}.md"
+
+
+def build_status_filename(output_name: str) -> str:
+    """Nome do relatório: o mesmo do arquivo de texto, com o sufixo `-status`."""
+    path = Path(output_name)
+    return f"{path.stem}-status{path.suffix or '.md'}"
 
 
 def page_header(p: Dict[str, Any]) -> str:
@@ -70,13 +76,14 @@ def _cell(value: Any) -> str:
 
 def build_report(ctx: Dict[str, Any], pages: List[Dict[str, Any]],
                  anonymize: Optional[Callable[[str], str]] = None) -> str:
-    """Seção final com: quem, quando, como, saúde, leituras comprometidas, erros e divergências."""
+    """Relatório de status (arquivo separado do texto) com: quem, quando, como, saúde, leituras comprometidas, erros e divergências."""
     an = anonymize or (lambda s: s)
     src = ctx["source"]
     opts = ctx["options"]
     tess = ctx["tesseract"]
     llm = ctx.get("llm") or {}
-    L: List[str] = ["---", "", "## INFORMAÇÕES SOBRE O PROCESSAMENTO", ""]
+    L: List[str] = ["# INFORMAÇÕES SOBRE O PROCESSAMENTO", "",
+                    f"Arquivo de texto correspondente: `{ctx['output_name']}`", ""]
 
     # --- resumo -----------------------------------------------------------------
     healths = [p["health"] for p in pages]
@@ -248,7 +255,7 @@ def build_report(ctx: Dict[str, Any], pages: List[Dict[str, Any]],
             ag=f"{p['agreement'] * 100:.0f}%" if p.get("agreement") is not None else "—",
             dpi=p.get("dpi") or "—", t=p.get("elapsed", 0)))
     L.append("")
-    L.append(f"- **SHA-256 do conteúdo extraído (acima desta seção):** `{ctx.get('content_sha256')}`")
+    L.append(f"- **SHA-256 do arquivo de texto (`{ctx['output_name']}`):** `{ctx.get('content_sha256')}`")
     L.append("")
     L.append("*Relatório gerado automaticamente. O índice de saúde é uma estimativa técnica da qualidade da "
              "leitura e não substitui a conferência humana com o documento original.*")

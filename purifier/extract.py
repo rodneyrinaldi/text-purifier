@@ -492,6 +492,29 @@ def page_image_jpeg(ctx: Dict[str, Any], n: int, max_side: int, rotation: int = 
     return buf.tobytes()
 
 
+def page_preview_jpeg(ctx: Dict[str, Any], n: int, max_side: int, rotation: int = 0) -> bytes:
+    """Página original em cores, na orientação de leitura, para conferência na tela."""
+    page = _mupdf_page(ctx, n)
+    arr = None
+    if page is not None:
+        try:
+            zoom = max_side / (max(page.rect.width, page.rect.height) or 1)
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False, annots=True)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3]
+            arr = arr.reshape(pix.height, pix.width, 3)
+        except Exception:
+            logger.exception("PyMuPDF não renderizou a página %s; usando PDFium", n)
+    if arr is None:
+        pdf_page = _pdfium_doc(ctx)[n - 1]
+        scale = max_side / (max(pdf_page.get_size()) or 1)
+        arr = np.array(pdf_page.render(scale=scale, draw_annots=True).to_pil().convert("RGB"))
+    arr = rotate(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR), rotation)
+    ok, buf = cv2.imencode(".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+    if not ok:
+        raise RuntimeError("falha ao codificar imagem da página")
+    return buf.tobytes()
+
+
 def close_cache() -> None:
     for name in ("doc", "pdfium"):
         try:

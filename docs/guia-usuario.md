@@ -9,7 +9,7 @@ Você envia um arquivo PDF e o sistema devolve um arquivo `.md` (Markdown) com o
 - limpo (remove ruídos comuns de cabeçalho/rodapé)
 - com leitura de todas as páginas, inclusive PDFs protegidos, digitalizados e manuscritos
 - com a saúde (qualidade) da leitura de cada página
-- com relatório de processamento ao final
+- com relatório de processamento em um segundo arquivo, de mesmo nome com `-status`
 - com opção de anonimização e de uso da IA local
 
 ## Antes de começar
@@ -79,8 +79,14 @@ Na página principal (no topo aparece se o OCR e a IA local estão disponíveis)
 
 Resultado:
 
-- o texto aparece na tela e um arquivo `.md` é baixado automaticamente
+- o texto aparece na tela e dois arquivos são baixados: o `.md` com o texto e o `-status.md` com o relatório
+  (na primeira vez o navegador pode pedir permissão para baixar vários arquivos)
 - um resumo mostra a saúde de cada página (verde = boa, amarelo = média, laranja = baixa, vermelho = crítica)
+- clique no quadrado de uma página para ver o original ao lado do texto reconhecido, mesmo antes de terminar;
+  use as setas para mudar de página e Esc para fechar
+
+Atenção: iniciar um novo processamento cancela o que estiver em andamento, mesmo que seja de outra pessoa.
+O PDF fica guardado para comparação só até o próximo processamento (no máximo 6 horas).
 
 ## Como ler o resultado
 
@@ -93,7 +99,7 @@ Cada página começa assim:
 - `LEITURA`: saúde da leitura da página. Abaixo de 70% a página é marcada como **leitura comprometida**
   e deve ser conferida no original.
 
-No final do arquivo há a seção **INFORMAÇÕES SOBRE O PROCESSAMENTO**: quem processou, quando, como, as
+O arquivo `-status.md` traz as **INFORMAÇÕES SOBRE O PROCESSAMENTO**: quem processou, quando, como, as
 páginas que precisam de conferência, erros, possíveis folhas ausentes e a identificação (SHA-256) do PDF.
 
 ## Dicas rápidas
